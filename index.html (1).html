@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Trilingual AAC</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0F172A;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: manipulation;
+    }
+    #vocabFileInput {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="aacCanvas"></canvas>
+  <input type="file" id="vocabFileInput" accept=".json,application/json" />
+
+  <script>
+    // --- Configuration ---
+    const DWELL_SECONDS = 0.90;
+    const GRACE_SECONDS = 0.15;
+    const GAP_PX = 18;
+    const KEY_GAP_PX = 9;
+    const STORAGE_KEY = "trilingual_aac_vocab_v1";
+
+    const LANG_ORDER = ["en", "he", "ru"];
+
+    const LANGUAGES = {
+      en: {
+        button_label: "English",
+        speech_lang: "en-US",
+        rtl: false,
+        speak: "SPEAK",
+        clear: "CLEAR",
+        backspace: "BACK",
+        auto_speak_on: "AUTO-SPEAK:\nON",
+        auto_speak_off: "SILENT\nBUILD",
+        translate_on: "PHRASE:\nTRANSLATE",
+        translate_off: "PHRASE:\nMIX LANGS",
+        keyboard_on: "VOCAB\nGRID",
+        keyboard_off: "KEYBOARD",
+        space: "SPACE",
+        more_cats: "MORE",
+        prev_page: "← PREV",
+        next_page: "NEXT →",
+        load_json: "Load vocab.json",
+        placeholder: "Click, tap, or hover over tiles to build a phrase...",
+        alphabet: Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ.,?!")
+      },
+      he: {
+        button_label: "עברית",
+        speech_lang: "he-IL",
+        rtl: true,
+        speak: "דבר",
+        clear: "נקה",
+        backspace: "מחק",
+        auto_speak_on: "הקראה:\nפעיל",
+        auto_speak_off: "בנייה\nשקטה",
+        translate_on: "משפט:\nתרגם הכל",
+        translate_off: "משפט:\nשלב שפות",
+        keyboard_on: "לוח\nמילים",
+        keyboard_off: "מקלדת",
+        space: "רווח",
+        more_cats: "עוד",
+        prev_page: "הקודם →",
+        next_page: "← הבא",
+        load_json: "טען vocab.json",
+        placeholder: "לחצו או העבירו את הסמן על הלחצנים לבניית משפט...",
+        alphabet: Array.from("אבגדהוזחטיכלמנסעפצקרשתךםןףץ.,?")
+      },
+      ru: {
+        button_label: "Русский",
+        speech_lang: "ru-RU",
+        rtl: false,
+        speak: "СКАЗАТЬ",
+        clear: "ОЧИСТИТЬ",
+        backspace: "НАЗАД",
+        auto_speak_on: "ОЗВУЧКА:\nВКЛ",
+        auto_speak_off: "ТИХИЙ\nРЕЖИМ",
+        translate_on: "ФРАЗА:\nПЕРЕВОД",
+        translate_off: "ФРАЗА:\nСМЕШАТЬ",
+        keyboard_on: "СЛОВАРЬ",
+        keyboard_off: "КЛАВИАТУРА",
+        space: "ПРОБЕЛ",
+        more_cats: "ЕЩЁ",
+        prev_page: "← НАЗАД",
+        next_page: "ДАЛЕЕ →",
+        load_json: "Загрузить vocab.json",
+        placeholder: "Нажмите или наведите курсор на кнопки для фразы...",
+        alphabet: Array.from("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
+      }
+    };
+
+    const DEFAULT_CATEGORIES = [
+      {
+        id: "core",
+        label: { en: "Core", he: "בסיס", ru: "Основное" },
+        color: "#1E3A2F",
+        items: [
+          { id: "yes", en: "Yes", he: "כן", ru: "Да" },
+          { id: "no", en: "No", he: "לא", ru: "Нет" },
+          { id: "please", en: "Please", he: "בבקשה", ru: "Пожалуйста" },
+          { id: "thanks", en: "Thank you", he: "תודה", ru: "Спасибо" },
+          { id: "i_want", en: "I want", he: "אני רוצה", ru: "Я хочу" },
+          { id: "i_need", en: "I need", he: "אני צריך", ru: "Мне нужно" },
+          { id: "help", en: "Help me", he: "עזרה", ru: "Помогите" },
+          { id: "stop", en: "Stop", he: "עצור", ru: "Стоп" }
+        ]
+      },
+      {
+        id: "needs",
+        label: { en: "Food & Drink", he: "אוכל ושתייה", ru: "Еда и вода" },
+        color: "#1B3244",
+        items: [
+          { id: "water", en: "Water", he: "מים", ru: "Воду" },
+          { id: "food", en: "Food", he: "אוכל", ru: "Еду" },
+          { id: "tea", en: "Tea", he: "תה", ru: "Чай" },
+          { id: "coffee", en: "Coffee", he: "קפה", ru: "Кофе" },
+          { id: "hungry", en: "Hungry", he: "רעב", ru: "Голоден" },
+          { id: "thirsty", en: "Thirsty", he: "צמא", ru: "Хочу пить" },
+          { id: "bathroom", en: "Bathroom", he: "שירותים", ru: "Туалет" },
+          { id: "medicine", en: "Medicine", he: "תרופה", ru: "Лекарство" }
+        ]
+      },
+      {
+        id: "feelings",
+        label: { en: "Feelings", he: "תחושות", ru: "Самочувствие" },
+        color: "#3F2328",
+        items: [
+          { id: "pain", en: "It hurts", he: "כואב לי", ru: "Больно" },
+          { id: "tired", en: "Tired", he: "עייף", ru: "Устал" },
+          { id: "cold", en: "Cold", he: "קר לי", ru: "Холодно" },
+          { id: "hot", en: "Hot", he: "חם לי", ru: "Жарко" },
+          { id: "good", en: "I feel good", he: "מרגיש טוב", ru: "Хорошо" },
+          { id: "dizzy", en: "Dizzy", he: "סחרחורת", ru: "Кружится голова" },
+          { id: "uncomfortable", en: "Uncomfortable", he: "לא נוח לי", ru: "Неудобно" },
+          { id: "sleep", en: "Want to sleep", he: "רוצה לישון", ru: "Хочу спать" }
+        ]
+      },
+      {
+        id: "actions",
+        label: { en: "Actions", he: "פעולות", ru: "Действия" },
+        color: "#26233A",
+        items: [
+          { id: "sit_up", en: "Sit up", he: "לשבת", ru: "Сесть" },
+          { id: "lie_down", en: "Lie down", he: "לשכב", ru: "Лечь" },
+          { id: "turn_on", en: "Turn on", he: "להדליק", ru: "Включить" },
+          { id: "turn_off", en: "Turn off", he: "לכבות", ru: "Выключить" },
+          { id: "call", en: "Call someone", he: "להתקשר", ru: "Позвонить" },
+          { id: "read", en: "Read", he: "לקרוא", ru: "Читать" },
+          { id: "watch", en: "Watch TV", he: "לראות טלוויזיה", ru: "Смотреть ТВ" },
+          { id: "wait", en: "Wait", he: "חכה", ru: "Подожди" }
+        ]
+      },
+      {
+        id: "people",
+        label: { en: "People & Places", he: "אנשים ומקומות", ru: "Люди и места" },
+        color: "#2E2A1E",
+        items: [
+          { id: "mom", en: "Mom", he: "אמא", ru: "Мама" },
+          { id: "dad", en: "Dad", he: "אבא", ru: "Папа" },
+          { id: "friend", en: "Friend", he: "חבר", ru: "Друг" },
+          { id: "doctor", en: "Doctor", he: "רופא", ru: "Врач" },
+          { id: "home", en: "Home", he: "בית", ru: "Домой" },
+          { id: "outside", en: "Outside", he: "בחוץ", ru: "На улицу" },
+          { id: "bed", en: "Bed", he: "מיטה", ru: "Кровать" },
+          { id: "chair", en: "Chair", he: "כיסא", ru: "Стул" }
+        ]
+      }
+    ];
+
+    // --- Speech Engine (Web Speech API) ---
+    class SpeechEngine {
+      constructor() {
+        this.voices = [];
+        if ("speechSynthesis" in window) {
+          this._loadVoices();
+          window.speechSynthesis.onvoiceschanged = () => this._loadVoices();
+        }
+      }
+
+      _loadVoices() {
+        this.voices = window.speechSynthesis.getVoices() || [];
+      }
+
+      _pickVoice(langTag) {
+        const prefix = langTag.split("-")[0].toLowerCase();
+        return (
+          this.voices.find(v => v.lang.toLowerCase() === langTag.toLowerCase()) ||
+          this.voices.find(v => v.lang.toLowerCase().startsWith(prefix)) ||
+          null
+        );
+      }
+
+      speak(text, langTag, interrupt = true) {
+        const cleaned = (text || "").trim();
+        if (!cleaned || !("speechSynthesis" in window)) return;
+        if (interrupt) {
+          window.speechSynthesis.cancel();
+        }
+        const utter = new SpeechSynthesisUtterance(cleaned);
+        utter.lang = langTag;
+        const voice = this._pickVoice(langTag);
+        if (voice) utter.voice = voice;
+        window.speechSynthesis.speak(utter);
+      }
+
+      speakRuns(runs) {
+        if (!("speechSynthesis" in window) || runs.length === 0) return;
+        window.speechSynthesis.cancel();
+        runs.forEach(([langTag, text]) => {
+          const cleaned = text.trim();
+          if (!cleaned) return;
+          const utter = new SpeechSynthesisUtterance(cleaned);
+          utter.lang = langTag;
+          const voice = this._pickVoice(langTag);
+          if (voice) utter.voice = voice;
+          window.speechSynthesis.speak(utter);
+        });
+      }
+    }
+
+    // --- Dwell & Click Tile ---
+    class DwellTile {
+      constructor(id, actionType, payload, bg, colSpan = 1) {
+        this.id = id;
+        this.actionType = actionType;
+        this.payload = payload;
+        this.bg = bg;
+        this.colSpan = colSpan;
+        this.rect = { x1: 0, y1: 0, x2: 0, y2: 0 };
+
+        this.dwellElapsed = 0;
+        this.outsideElapsed = 0;
+        this.lockedUntilExit = false;
+        this.flashUntil = 0;
+      }
+
+      contains(x, y) {
+        const { x1, y1, x2, y2 } = this.rect;
+        return x >= x1 && x <= x2 && y >= y1 && y <= y2;
+      }
+
+      get progress() {
+        return Math.min(1, this.dwellElapsed / DWELL_SECONDS);
+      }
+    }
+
+    // --- Main AAC Application ---
+    class TrilingualAACWebApp {
+      constructor() {
+        this.canvas = document.getElementById("aacCanvas");
+        this.ctx = this.canvas.getContext("2d");
+        this.fileInput = document.getElementById("vocabFileInput");
+
+        this.categories = this._loadSavedCategories();
+        this.activeCatIdx = 0;
+        this.catPageIdx = 0;
+        this.wordPageIdx = 0;
+
+        this.lang = "en";
+        this.speakOnSelect = true;
+        this.translatePhrase = true;
+        this.keyboardMode = false;
+
+        this.sentenceTokens = [];
+        this.speech = new SpeechEngine();
+
+        this.pointerX = -1000;
+        this.pointerY = -1000;
+        this.hoverActive = false; // Disabled for touch taps so fingers don't trigger lingering dwell
+        this.lastTick = performance.now() / 1000;
+
+        this.barRect = { x1: 0, y1: 0, x2: 0, y2: 0 };
+        this.loadBtnRect = { x1: 0, y1: 0, x2: 0, y2: 0 };
+
+        this.langTiles = [];
+        this.actionTiles = [];
+        this.gridTiles = [];
+
+        this._rebuildTiles();
+        this._resize();
+        this._bindEvents();
+
+        requestAnimationFrame(ts => this._loop(ts));
+      }
+
+      _loadSavedCategories() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.categories) && parsed.categories.length > 0) {
+              return parsed.categories;
+            }
+          }
+        } catch (err) {
+          console.warn("Could not read saved vocab from localStorage:", err);
+        }
+        return DEFAULT_CATEGORIES;
+      }
+
+      _bindEvents() {
+        window.addEventListener("resize", () => this._resize());
+
+        this.canvas.addEventListener("pointermove", e => {
+          this.pointerX = e.clientX;
+          this.pointerY = e.clientY;
+          this.hoverActive = e.pointerType === "mouse" || e.pointerType === "pen";
+        });
+
+        this.canvas.addEventListener("pointerleave", () => {
+          this.hoverActive = false;
+          this.pointerX = -1000;
+          this.pointerY = -1000;
+        });
+
+        this.canvas.addEventListener("pointerdown", e => {
+          this.pointerX = e.clientX;
+          this.pointerY = e.clientY;
+          this.hoverActive = e.pointerType === "mouse" || e.pointerType === "pen";
+          const now = performance.now() / 1000;
+
+          // Check small "Load vocab.json" button in sentence bar corner
+          const b = this.loadBtnRect;
+          if (e.clientX >= b.x1 && e.clientX <= b.x2 && e.clientY >= b.y1 && e.clientY <= b.y2) {
+            this.fileInput.click();
+            return;
+          }
+
+          for (const tile of this.allTiles) {
+            if (tile.actionType === "noop") continue;
+            if (tile.contains(e.clientX, e.clientY)) {
+              this._triggerTile(tile, now);
+              break;
+            }
+          }
+        });
+
+        this.fileInput.addEventListener("change", e => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const data = JSON.parse(reader.result);
+              if (!Array.isArray(data.categories) || data.categories.length === 0) {
+                alert("Invalid vocab.json: expected a 'categories' array.");
+                return;
+              }
+              this.categories = data.categories;
+              this.activeCatIdx = 0;
+              this.catPageIdx = 0;
+              this.wordPageIdx = 0;
+              localStorage.setItem(STORAGE_KEY, JSON.stringify({ categories: this.categories }));
+              this._rebuildTiles();
+              this._layoutTiles();
+            } catch (err) {
+              alert("Could not parse JSON file: " + err.message);
+            }
+          };
+          reader.readAsText(file);
+          this.fileInput.value = "";
+        });
+
+        window.addEventListener("keydown", e => {
+          if (e.key === "Backspace") {
+            e.preventDefault();
+            this._backspaceToken();
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            this._speakFullPhrase();
+          } else if (e.key === " ") {
+            e.preventDefault();
+            this._commitCustomSpace();
+          } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            this._appendChar(e.key);
+          }
+        });
+      }
+
+      _resize() {
+        const dpr = window.devicePixelRatio || 1;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        this.canvas.width = Math.round(w * dpr);
+        this.canvas.height = Math.round(h * dpr);
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this._layoutTiles();
+      }
+
+      _totalCatPages() {
+        return this.categories.length <= 4 ? 1 : Math.max(1, Math.ceil(this.categories.length / 3));
+      }
+
+      _totalWordPages() {
+        const items = this.categories[this.activeCatIdx].items;
+        return items.length <= 8 ? 1 : Math.max(1, Math.ceil(items.length / 6));
+      }
+
+      _speechToggleBg() {
+        return this.speakOnSelect ? "#0369A1" : "#475569";
+      }
+
+      _translateToggleBg() {
+        return this.translatePhrase ? "#6D28D9" : "#B45309";
+      }
+
+      _keyboardToggleBg() {
+        return this.keyboardMode ? "#0D9488" : "#1E293B";
+      }
+
+      _rebuildTiles() {
+        this.langTiles = LANG_ORDER.map(
+          code =>
+            new DwellTile(
+              `lang_${code}`,
+              "lang_set",
+              { lang: code },
+              code === this.lang ? "#4338CA" : "#1E293B"
+            )
+        );
+
+        this.actionTiles = [
+          new DwellTile("ctrl_speak", "speak", {}, "#0F766E"),
+          new DwellTile("ctrl_back", "back", {}, "#334155"),
+          new DwellTile("ctrl_clear", "clear", {}, "#991B1B"),
+          new DwellTile("ctrl_speech_mode", "toggle_speech", {}, this._speechToggleBg()),
+          new DwellTile("ctrl_translate_mode", "toggle_translate", {}, this._translateToggleBg()),
+          new DwellTile("ctrl_keyboard", "toggle_keyboard", {}, this._keyboardToggleBg())
+        ];
+
+        if (this.keyboardMode) {
+          this._buildKeyboardGrid();
+        } else {
+          this._buildVocabGrid();
+        }
+      }
+
+      _buildKeyboardGrid() {
+        const alphabet = LANGUAGES[this.lang].alphabet;
+        const grid = alphabet.map(
+          (ch, idx) => new DwellTile(`key_${idx}_${ch}`, "key_char", { char: ch }, "#1E293B")
+        );
+        const remainingCols = Math.max(1, 36 - alphabet.length);
+        grid.push(new DwellTile("key_space", "key_space", {}, "#334155", remainingCols));
+        this.gridTiles = grid;
+      }
+
+      _buildVocabGrid() {
+        const grid = [];
+        if (this.categories.length <= 4) {
+          this.categories.forEach((cat, idx) => {
+            const bg = idx === this.activeCatIdx ? "#0284C7" : "#1E293B";
+            grid.push(new DwellTile(`cat_${cat.id}`, "cat", { idx, cat }, bg));
+          });
+          for (let i = 0; i < 4 - this.categories.length; i++) {
+            grid.push(new DwellTile(`cat_empty_${i}`, "noop", {}, "#0F172A"));
+          }
+        } else {
+          const totalCatPages = this._totalCatPages();
+          this.catPageIdx = ((this.catPageIdx % totalCatPages) + totalCatPages) % totalCatPages;
+          const start = this.catPageIdx * 3;
+          const visibleCats = this.categories.slice(start, start + 3);
+
+          visibleCats.forEach((cat, offset) => {
+            const realIdx = start + offset;
+            const bg = realIdx === this.activeCatIdx ? "#0284C7" : "#1E293B";
+            grid.push(new DwellTile(`cat_${cat.id}`, "cat", { idx: realIdx, cat }, bg));
+          });
+          for (let i = 0; i < 3 - visibleCats.length; i++) {
+            grid.push(new DwellTile(`cat_empty_${i}`, "noop", {}, "#0F172A"));
+          }
+          grid.push(
+            new DwellTile(
+              "cat_more",
+              "cat_more",
+              { page: this.catPageIdx + 1, total: totalCatPages },
+              "#334155"
+            )
+          );
+        }
+
+        const activeCat = this.categories[this.activeCatIdx];
+        const catColor = activeCat.color || "#1E293B";
+        const items = activeCat.items;
+
+        if (items.length <= 8) {
+          items.forEach(item => grid.push(new DwellTile(item.id, "word", item, catColor)));
+        } else {
+          const totalWordPages = this._totalWordPages();
+          this.wordPageIdx = ((this.wordPageIdx % totalWordPages) + totalWordPages) % totalWordPages;
+          const start = this.wordPageIdx * 6;
+          const pageItems = items.slice(start, start + 6);
+
+          pageItems.forEach(item => grid.push(new DwellTile(item.id, "word", item, catColor)));
+          for (let i = 0; i < 6 - pageItems.length; i++) {
+            grid.push(new DwellTile(`word_empty_${i}`, "noop", {}, "#0F172A"));
+          }
+          grid.push(
+            new DwellTile(
+              "nav_prev",
+              "prev_page",
+              { page: this.wordPageIdx + 1, total: totalWordPages },
+              "#334155"
+            )
+          );
+          grid.push(
+            new DwellTile(
+              "nav_next",
+              "next_page",
+              { page: this.wordPageIdx + 1, total: totalWordPages },
+              "#334155"
+            )
+          );
+        }
+
+        this.gridTiles = grid;
+      }
+
+      get allTiles() {
+        return [...this.langTiles, ...this.actionTiles, ...this.gridTiles];
+      }
+
+      _layoutTiles() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const usableW = w - 2 * GAP_PX;
+        const isRtl = LANGUAGES[this.lang].rtl;
+
+        // Row A: Top 3 language buttons
+        const langTop = GAP_PX;
+        const langH = Math.round(h * 0.10);
+        const langW = (usableW - 2 * GAP_PX) / 3;
+        this.langTiles.forEach((tile, idx) => {
+          const x1 = GAP_PX + idx * (langW + GAP_PX);
+          tile.rect = { x1, y1: langTop, x2: x1 + langW, y2: langTop + langH };
+        });
+
+        // Row B: Sentence bar
+        const barTop = langTop + langH + GAP_PX;
+        const barH = Math.round(h * 0.12);
+        this.barRect = { x1: GAP_PX, y1: barTop, x2: w - GAP_PX, y2: barTop + barH };
+
+        // Corner "Load vocab.json" button inside sentence bar
+        const btnW = 132;
+        const btnH = 26;
+        const btnX1 = isRtl ? this.barRect.x1 + 12 : this.barRect.x2 - btnW - 12;
+        const btnY1 = this.barRect.y1 + 10;
+        this.loadBtnRect = { x1: btnX1, y1: btnY1, x2: btnX1 + btnW, y2: btnY1 + btnH };
+
+        // Row C: 6 Action buttons
+        const actTop = barTop + barH + GAP_PX;
+        const actH = Math.round(h * 0.11);
+        const actCount = this.actionTiles.length;
+        const actW = (usableW - (actCount - 1) * GAP_PX) / actCount;
+        this.actionTiles.forEach((tile, idx) => {
+          const col = isRtl ? actCount - 1 - idx : idx;
+          const x1 = GAP_PX + col * (actW + GAP_PX);
+          tile.rect = { x1, y1: actTop, x2: x1 + actW, y2: actTop + actH };
+        });
+
+        // Row D: Bottom Grid (4x9 single-screen keyboard OR 3x4 vocabulary)
+        const gridTop = actTop + actH + GAP_PX;
+        const gridH = h - gridTop - GAP_PX;
+        const cols = this.keyboardMode ? 9 : 4;
+        const rows = this.keyboardMode ? 4 : 3;
+        const gap = this.keyboardMode ? KEY_GAP_PX : GAP_PX;
+
+        const tileW = (usableW - gap * (cols - 1)) / cols;
+        const tileH = (gridH - gap * (rows - 1)) / rows;
+
+        let slot = 0;
+        for (const tile of this.gridTiles) {
+          const r = Math.floor(slot / cols);
+          let c = slot % cols;
+          const span = Math.min(tile.colSpan, cols - c);
+          if (isRtl) {
+            c = cols - c - span;
+          }
+          const x1 = GAP_PX + c * (tileW + gap);
+          const y1 = gridTop + r * (tileH + gap);
+          const x2 = x1 + span * tileW + (span - 1) * gap;
+          const y2 = y1 + tileH;
+          tile.rect = { x1, y1, x2, y2 };
+          slot += span;
+        }
+      }
+
+      _tileLabel(tile) {
+        const meta = LANGUAGES[this.lang];
+        switch (tile.actionType) {
+          case "lang_set":
+            return LANGUAGES[tile.payload.lang].button_label;
+          case "word":
+            return tile.payload[this.lang];
+          case "cat":
+            return tile.payload.cat.label[this.lang];
+          case "cat_more":
+            return `${meta.more_cats} ↻\n(${tile.payload.page}/${tile.payload.total})`;
+          case "speak":
+            return meta.speak;
+          case "clear":
+            return meta.clear;
+          case "back":
+            return meta.backspace;
+          case "toggle_speech":
+            return this.speakOnSelect ? meta.auto_speak_on : meta.auto_speak_off;
+          case "toggle_translate":
+            return this.translatePhrase ? meta.translate_on : meta.translate_off;
+          case "toggle_keyboard":
+            return this.keyboardMode ? meta.keyboard_on : meta.keyboard_off;
+          case "key_char":
+            return tile.payload.char;
+          case "key_space":
+            return meta.space;
+          case "prev_page":
+            return `${meta.prev_page}\n(${tile.payload.page}/${tile.payload.total})`;
+          case "next_page":
+            return `${meta.next_page}\n(${tile.payload.page}/${tile.payload.total})`;
+          default:
+            return "";
+        }
+      }
+
+      _tokenText(tok) {
+        if (tok.type === "custom") return tok.text;
+        const lang = this.translatePhrase ? this.lang : tok.lang;
+        return tok.payload[lang];
+      }
+
+      _tokenLang(tok) {
+        return this.translatePhrase ? this.lang : tok.lang;
+      }
+
+      _sentenceText() {
+        let text = this.sentenceTokens.map(tok => this._tokenText(tok)).join(" ");
+        const last = this.sentenceTokens[this.sentenceTokens.length - 1];
+        if (last && last.type === "custom" && !last.closed) {
+          text += "_";
+        }
+        return text;
+      }
+
+      _appendChar(ch) {
+        const last = this.sentenceTokens[this.sentenceTokens.length - 1];
+        if (last && last.type === "custom" && !last.closed && last.lang === this.lang) {
+          last.text += last.text.length > 0 ? ch.toLowerCase() : ch;
+        } else {
+          this.sentenceTokens.push({
+            type: "custom",
+            text: ch,
+            lang: this.lang,
+            closed: false
+          });
+        }
+      }
+
+      _commitCustomSpace() {
+        const last = this.sentenceTokens[this.sentenceTokens.length - 1];
+        if (last && last.type === "custom" && !last.closed) {
+          last.closed = true;
+          if (this.speakOnSelect) {
+            this.speech.speak(last.text, LANGUAGES[last.lang].speech_lang);
+          }
+        }
+      }
+
+      _backspaceToken() {
+        if (this.sentenceTokens.length === 0) return;
+        const last = this.sentenceTokens[this.sentenceTokens.length - 1];
+        if (last.type === "custom" && last.text.length > 1) {
+          last.text = last.text.slice(0, -1);
+          last.closed = false;
+        } else {
+          this.sentenceTokens.pop();
+        }
+      }
+
+      _speakFullPhrase() {
+        if (this.sentenceTokens.length === 0) return;
+        if (this.translatePhrase) {
+          const phrase = this.sentenceTokens.map(tok => this._tokenText(tok)).join(" ");
+          this.speech.speak(phrase, LANGUAGES[this.lang].speech_lang);
+          return;
+        }
+
+        const runs = [];
+        for (const tok of this.sentenceTokens) {
+          const tokLang = this._tokenLang(tok);
+          const word = this._tokenText(tok);
+          if (runs.length > 0 && runs[runs.length - 1][0] === tokLang) {
+            runs[runs.length - 1][1].push(word);
+          } else {
+            runs.push([tokLang, [word]]);
+          }
+        }
+        this.speech.speakRuns(
+          runs.map(([langCode, words]) => [LANGUAGES[langCode].speech_lang, words.join(" ")])
+        );
+      }
+
+      _lockRebuiltTile(tileId, now) {
+        for (const t of this.gridTiles) {
+          if (t.id === tileId) {
+            t.lockedUntilExit = true;
+            t.flashUntil = now + 0.25;
+          }
+        }
+      }
+
+      _triggerTile(tile, now) {
+        if (tile.actionType === "noop") return;
+
+        tile.flashUntil = now + 0.25;
+        tile.lockedUntilExit = true;
+        tile.dwellElapsed = 0;
+
+        const speechLang = LANGUAGES[this.lang].speech_lang;
+
+        switch (tile.actionType) {
+          case "lang_set": {
+            const chosen = tile.payload.lang;
+            if (chosen !== this.lang) {
+              this.lang = chosen;
+              this.langTiles.forEach(lt => {
+                lt.bg = lt.payload.lang === this.lang ? "#4338CA" : "#1E293B";
+              });
+              if (this.keyboardMode) {
+                this._rebuildTiles();
+              }
+              this._layoutTiles();
+            }
+            break;
+          }
+          case "word": {
+            const last = this.sentenceTokens[this.sentenceTokens.length - 1];
+            if (last && last.type === "custom") last.closed = true;
+            this.sentenceTokens.push({ type: "vocab", payload: tile.payload, lang: this.lang });
+            if (this.speakOnSelect) {
+              this.speech.speak(tile.payload[this.lang], speechLang);
+            }
+            break;
+          }
+          case "key_char":
+            this._appendChar(tile.payload.char);
+            break;
+          case "key_space":
+            this._commitCustomSpace();
+            break;
+          case "speak":
+            this._speakFullPhrase();
+            break;
+          case "back":
+            this._backspaceToken();
+            break;
+          case "clear":
+            this.sentenceTokens = [];
+            break;
+          case "toggle_speech":
+            this.speakOnSelect = !this.speakOnSelect;
+            tile.bg = this._speechToggleBg();
+            break;
+          case "toggle_translate":
+            this.translatePhrase = !this.translatePhrase;
+            tile.bg = this._translateToggleBg();
+            break;
+          case "toggle_keyboard":
+            this.keyboardMode = !this.keyboardMode;
+            this._rebuildTiles();
+            this._layoutTiles();
+            break;
+          case "cat": {
+            const newIdx = tile.payload.idx;
+            if (newIdx !== this.activeCatIdx) {
+              this.activeCatIdx = newIdx;
+              this.wordPageIdx = 0;
+              this._rebuildTiles();
+              this._layoutTiles();
+              this._lockRebuiltTile(tile.id, now);
+            }
+            break;
+          }
+          case "cat_more":
+            this.catPageIdx = (this.catPageIdx + 1) % this._totalCatPages();
+            this.activeCatIdx = this.catPageIdx * 3;
+            this.wordPageIdx = 0;
+            this._rebuildTiles();
+            this._layoutTiles();
+            this._lockRebuiltTile("cat_more", now);
+            break;
+          case "prev_page":
+            this.wordPageIdx =
+              (this.wordPageIdx - 1 + this._totalWordPages()) % this._totalWordPages();
+            this._rebuildTiles();
+            this._layoutTiles();
+            this._lockRebuiltTile("nav_prev", now);
+            break;
+          case "next_page":
+            this.wordPageIdx = (this.wordPageIdx + 1) % this._totalWordPages();
+            this._rebuildTiles();
+            this._layoutTiles();
+            this._lockRebuiltTile("nav_next", now);
+            break;
+        }
+      }
+
+      _loop(tsMs) {
+        const now = tsMs / 1000;
+        const dt = Math.min(0.1, now - this.lastTick);
+        this.lastTick = now;
+
+        if (this.hoverActive) {
+          for (const tile of this.allTiles) {
+            if (tile.actionType === "noop") continue;
+            if (tile.contains(this.pointerX, this.pointerY)) {
+              tile.outsideElapsed = 0;
+              if (!tile.lockedUntilExit) {
+                tile.dwellElapsed += dt;
+                if (tile.dwellElapsed >= DWELL_SECONDS) {
+                  this._triggerTile(tile, now);
+                  break;
+                }
+              }
+            } else {
+              tile.outsideElapsed += dt;
+              if (tile.outsideElapsed >= GRACE_SECONDS) {
+                tile.dwellElapsed = 0;
+                tile.lockedUntilExit = false;
+              }
+            }
+          }
+        }
+
+        this._render(now);
+        requestAnimationFrame(nextTs => this._loop(nextTs));
+      }
+
+      _drawMultilineText(text, cx, cy, fontSize) {
+        const ctx = this.ctx;
+        ctx.font = `bold ${fontSize}px Arial, Helvetica, sans-serif`;
+        ctx.fillStyle = "#F8FAFC";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const lines = String(text).split("\n");
+        const lineHeight = fontSize * 1.2;
+        const startY = cy - ((lines.length - 1) * lineHeight) / 2;
+        lines.forEach((line, i) => {
+          ctx.fillText(line, cx, startY + i * lineHeight);
+        });
+      }
+
+      _render(now) {
+        const ctx = this.ctx;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const meta = LANGUAGES[this.lang];
+
+        ctx.fillStyle = "#0F172A";
+        ctx.fillRect(0, 0, w, h);
+
+        // 1. Sentence bar
+        const { x1: bx1, y1: by1, x2: bx2, y2: by2 } = this.barRect;
+        ctx.fillStyle = "#1E293B";
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 3;
+        ctx.fillRect(bx1, by1, bx2 - bx1, by2 - by1);
+        ctx.strokeRect(bx1, by1, bx2 - bx1, by2 - by1);
+
+        const sentence = this._sentenceText();
+        const displayText = sentence || meta.placeholder;
+        ctx.fillStyle = sentence ? "#F8FAFC" : "#94A3B8";
+        ctx.font = "bold 26px Arial, Helvetica, sans-serif";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = meta.rtl ? "right" : "left";
+        const pad = 28;
+        const tx = meta.rtl ? bx2 - pad : bx1 + pad;
+        ctx.fillText(displayText, tx, (by1 + by2) / 2);
+
+        // Subtle "Load vocab.json" utility pill in top corner of sentence bar
+        const lb = this.loadBtnRect;
+        ctx.fillStyle = "#334155";
+        ctx.fillRect(lb.x1, lb.y1, lb.x2 - lb.x1, lb.y2 - lb.y1);
+        ctx.fillStyle = "#CBD5E1";
+        ctx.font = "bold 12px Arial, Helvetica, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(meta.load_json, (lb.x1 + lb.x2) / 2, (lb.y1 + lb.y2) / 2);
+
+        // 2. All tiles
+        for (const tile of this.allTiles) {
+          if (tile.actionType === "noop") continue;
+          const { x1, y1, x2, y2 } = tile.rect;
+          const cx = (x1 + x2) / 2;
+          const cy = (y1 + y2) / 2;
+
+          const isFlashing = now < tile.flashUntil;
+          const isSelected =
+            (tile.actionType === "cat" && tile.payload.idx === this.activeCatIdx) ||
+            (tile.actionType === "lang_set" && tile.payload.lang === this.lang) ||
+            (tile.actionType === "toggle_speech" && this.speakOnSelect) ||
+            (tile.actionType === "toggle_translate" && this.translatePhrase) ||
+            (tile.actionType === "toggle_keyboard" && this.keyboardMode);
+
+          ctx.fillStyle = isFlashing ? "#22C55E" : tile.bg;
+          ctx.strokeStyle = tile.progress > 0 || isSelected ? "#38BDF8" : "#475569";
+          ctx.lineWidth = tile.progress > 0 || isSelected ? 4 : 2;
+
+          ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+          ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+          let fontSize = 21;
+          if (tile.actionType === "key_char") fontSize = 24;
+          else if (["toggle_speech", "toggle_translate", "toggle_keyboard"].includes(tile.actionType)) {
+            fontSize = 15;
+          }
+
+          this._drawMultilineText(this._tileLabel(tile), cx, cy, fontSize);
+
+          // Radial dwell progress arc
+          if (tile.progress > 0 && !tile.lockedUntilExit) {
+            const r = Math.min(x2 - x1, y2 - y1) * 0.34;
+            const startAngle = -Math.PI / 2;
+            const endAngle = startAngle + Math.PI * 2 * tile.progress;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, startAngle, endAngle);
+            ctx.strokeStyle = "#38BDF8";
+            ctx.lineWidth = 7;
+            ctx.stroke();
+          }
+        }
+
+        // 3. Mouse hover reticle
+        if (this.hoverActive) {
+          ctx.beginPath();
+          ctx.arc(this.pointerX, this.pointerY, 10, 0, Math.PI * 2);
+          ctx.strokeStyle = "#FACC15";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      new TrilingualAACWebApp();
+    });
+  </script>
+</body>
+</html>
